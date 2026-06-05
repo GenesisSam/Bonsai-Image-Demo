@@ -128,7 +128,16 @@ def parse_args() -> argparse.Namespace:
             "cheaper)."
         ),
     )
-    return p.parse_args()
+    p.add_argument("--ref", "--reference", dest="ref", nargs="+", type=Path, default=None, metavar="IMG",
+                   help="Up to 3 reference images for edit-style generation (mlx/Apple Silicon only).")
+    p.add_argument("--image-strength", dest="image_strength", type=float, default=None,
+                   help="How strongly references steer the result, 0.0-1.0.")
+    args = p.parse_args()
+    if args.ref is not None and len(args.ref) > 3:
+        p.error("--ref accepts at most 3 images")
+    if args.image_strength is not None and not (0.0 <= args.image_strength <= 1.0):
+        p.error("--image-strength must be between 0.0 and 1.0")
+    return args
 
 
 def resolve_output(args: argparse.Namespace, seed: int) -> Path:
@@ -172,6 +181,10 @@ def append_metadata(
     }
     if stages is not None:
         record["stage_seconds"] = {k: round(v, 3) for k, v in stages.items()}
+    if args.ref:
+        record["reference_images"] = [str(p) for p in args.ref]
+    if args.image_strength is not None:
+        record["image_strength"] = args.image_strength
     if meta_path.exists():
         try:
             existing = json.loads(meta_path.read_text())
@@ -225,6 +238,8 @@ def generate_macos(
         steps=args.steps,
         height=height,
         width=width,
+        image_paths=[str(p) for p in args.ref] if args.ref else None,
+        image_strength=args.image_strength,
     )
     diffusion_s = time.perf_counter() - diff_t0
     log.info("       diffusion done in %.2fs", diffusion_s)
@@ -385,6 +400,8 @@ def _print_serve_recommendation() -> int:
 
 def main() -> None:
     args = parse_args()
+    if args.ref and sys.platform != "darwin":
+        sys.exit("--ref (reference images) is only supported on macOS (Apple Silicon / mlx).")
     # The gemlite path's per-process startup tax (~25s) only applies on Linux.
     # mflux/MLX on Apple Silicon has cheap cold-start since the kernels are
     # already-compiled Metal binaries, so the Mac path runs as before.
