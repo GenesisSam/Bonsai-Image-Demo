@@ -21,9 +21,12 @@ HOST="http://${BACKEND_HOST}:${BACKEND_PORT}"
 _usage() {
     cat <<EOF
 Usage: $0 -p "<prompt>" [--seed N] [--steps N] [--size WxH] [--output PATH] [--open]
+          [--ref IMG [IMG2 [IMG3]]] [--image-strength 0.0-1.0]
 
 Sends a POST /generate to a running serve.sh studio. Same args as generate.sh.
 Override the target with BACKEND_PORT (default 8000) or BACKEND_HOST (127.0.0.1).
+  --ref / --reference   Up to 3 reference images (base64-encoded, mlx/macOS only).
+  --image-strength      How strongly references steer the result, 0.0-1.0.
 EOF
 }
 
@@ -34,16 +37,20 @@ _steps=4
 _size="512x512"
 _output=""
 _open=0
+_ref=""
+_strength=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        -p|--prompt) _prompt="$2"; shift 2 ;;
-        --seed)      _seed="$2"; shift 2 ;;
-        --steps)     _steps="$2"; shift 2 ;;
-        --size)      _size="$2"; shift 2 ;;
-        --output)    _output="$2"; shift 2 ;;
-        --open)      _open=1; shift ;;
-        -h|--help)   _usage; exit 0 ;;
-        *)           err "Unknown argument: $1"; _usage; exit 1 ;;
+        -p|--prompt)         _prompt="$2"; shift 2 ;;
+        --seed)              _seed="$2"; shift 2 ;;
+        --steps)             _steps="$2"; shift 2 ;;
+        --size)              _size="$2"; shift 2 ;;
+        --output)            _output="$2"; shift 2 ;;
+        --open)              _open=1; shift ;;
+        --ref|--reference)   _ref="${_ref} $2"; shift 2 ;;
+        --image-strength)    _strength="$2"; shift 2 ;;
+        -h|--help)           _usage; exit 0 ;;
+        *)                   err "Unknown argument: $1"; _usage; exit 1 ;;
     esac
 done
 
@@ -93,8 +100,8 @@ mkdir -p "$(dirname "$_output")"
 # (DEFAULT_GPU_BACKEND = bonsai-binary-gemlite). Empty string when the probe
 # failed → server picks its own default, same as before.
 _payload=$("$DEMO_DIR/.venv/bin/python" -c '
-import json, sys
-prompt, seed, steps, height, width, backend = sys.argv[1:]
+import base64, json, sys
+prompt, seed, steps, height, width, backend, strength, *ref_paths = sys.argv[1:]
 payload = {
     "prompt": prompt,
     "seed": int(seed),
@@ -104,7 +111,15 @@ payload = {
 }
 if backend:
     payload["backend"] = backend
-print(json.dumps(payload))' "$_prompt" "$_seed" "$_steps" "$_height" "$_width" "$_active_backend")
+if strength:
+    payload["image_strength"] = float(strength)
+if ref_paths:
+    if len(ref_paths) > 3:
+        sys.exit("at most 3 --ref images")
+    payload["reference_images"] = [
+        base64.b64encode(open(p, "rb").read()).decode() for p in ref_paths
+    ]
+print(json.dumps(payload))' "$_prompt" "$_seed" "$_steps" "$_height" "$_width" "$_active_backend" "$_strength" $_ref)
 
 # ── POST and save the PNG bytes ─────────────────────────────────────────
 step "POST $HOST/generate  ($_model_label, ${_width}×${_height}, seed=$_seed)"
